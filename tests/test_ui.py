@@ -90,6 +90,39 @@ class UiTests(unittest.TestCase):
         self.assertIn("Revisar còpies", text)
         self.assertIn("[████░░░░░░] 40%", text)
 
+    def test_display_list_with_description(self):
+        out = io.StringIO()
+        with patch("sys.stdout", out), patch.dict(os.environ, {}, clear=True):
+            display({
+                "total": 2,
+                "issues": [
+                    {
+                        "id": 42,
+                        "subject": "Revisar còpies",
+                        "status": {"id": 1, "name": "Nova"},
+                        "priority": {"id": 2, "name": "Normal"},
+                        "project": {"id": 10, "name": "Infra"},
+                        "due_date": None,
+                        "description": "Primera línia\nSegona línia",
+                    },
+                    {
+                        "id": 43,
+                        "subject": "Sense text",
+                        "status": {"id": 1, "name": "Nova"},
+                        "priority": {"id": 2, "name": "Normal"},
+                        "project": {"id": 10, "name": "Infra"},
+                        "due_date": "2026-12-01",
+                        "description": "",
+                    },
+                ],
+            }, "list", show_description=True)
+        text = out.getvalue()
+        self.assertIn("#42", text)
+        self.assertIn("  Primera línia", text)
+        self.assertIn("  Segona línia", text)
+        self.assertIn("#43", text)
+        self.assertIn("  (buida)", text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -111,6 +111,8 @@ def parser():
     common.add_argument("--env-file", default=argparse.SUPPRESS, metavar="FITXER",
                         help="Fitxer de credencials (per defecte ~/.env)")
     root = ArgumentParser(description="Gestiona les teves tasques de Redmine.", parents=[common])
+    root.add_argument("--description", "--descripcion", action="store_true", default=argparse.SUPPRESS,
+                      help="Mostra la descripció de cada tasca (amb list)")
     commands = root.add_subparsers(dest="command", title="ordres", metavar="ORDRE")
     aliases = {"list": "listar", "show": "ver", "projects": "proyectos",
                "catalogs": "catalogos", "check": "comprobar", "create": "crear",
@@ -127,6 +129,8 @@ def parser():
     listing.add_argument("--status", "--estado", default="open", help="open, all, closed, nom o ID")
     listing.add_argument("--priority", "--prioridad", help="Nom o ID de la prioritat")
     listing.add_argument("--assignee", "--asignado", default="me", help="me, all, none o ID d’usuari")
+    listing.add_argument("--description", "--descripcion", action="store_true", default=argparse.SUPPRESS,
+                         help="Mostra la descripció de cada tasca")
     detail = command("show", "Mostra els detalls, els comentaris i els estats permesos")
     detail.add_argument("id", type=positive, help="ID de la tasca")
     command("projects", "Llista els projectes accessibles")
@@ -310,12 +314,33 @@ def named(value):
     return value.get("name", "—") if isinstance(value, dict) else value or "—"
 
 
-def _display_list(data, style):
+def _display_list(data, style, show_description=False):
     total = data["total"]
     count_label = f"{total} {'tasca' if total == 1 else 'tasques'}"
     print(style.heading(count_label))
     if not data["issues"]:
         print(style.dim("No s’han trobat tasques."))
+        return
+    if show_description:
+        for index, issue in enumerate(data["issues"]):
+            if index:
+                print()
+            due = safe_text(issue.get("due_date") or "") or style.dim("sense data")
+            meta = "  ".join([
+                style.bold(f"#{issue['id']}"),
+                style.status(safe_text(named(issue.get("status")))),
+                style.priority(safe_text(named(issue.get("priority")))),
+                safe_text(named(issue.get("project"))),
+                due,
+                style.bold(safe_text(issue["subject"])),
+            ])
+            print(meta)
+            description = safe_text(issue.get("description") or "")
+            if description.strip():
+                for line in description.splitlines():
+                    print(f"  {line}")
+            else:
+                print(f"  {style.dim('(buida)')}")
         return
     rows = []
     for issue in data["issues"]:
@@ -384,10 +409,10 @@ def _display_show(issue, style):
                 print(safe_text(f"  {style.dim(detail.get('name', ''))}: {old_v} → {new_v}"))
 
 
-def display(data, command):
+def display(data, command, show_description=False):
     style = Style(sys.stdout)
     if command == "list":
-        _display_list(data, style)
+        _display_list(data, style, show_description=show_description)
     elif command == "projects":
         projects = data["projects"]
         print(style.heading(f"{len(projects)} {'projecte' if len(projects) == 1 else 'projectes'}"))
@@ -452,7 +477,8 @@ def main(argv=None):
         if getattr(args, "json", False):
             print(json.dumps(result, ensure_ascii=False, indent=2))
         else:
-            display(result, args.command)
+            display(result, args.command,
+                    show_description=args.command == "list" and bool(getattr(args, "description", False)))
         return 0
     except TaskError as exc:
         message = str(exc)

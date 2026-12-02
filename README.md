@@ -31,6 +31,7 @@ xarxa al servidor i, si escau, a la VPN corporativa.
 
 ```bash
 ./tasks                            # Les meves tasques obertes, totes les pàgines
+./tasks --description              # Incloent-hi la descripció de cada tasca
 ./tasks list --project 1443
 ./tasks list --status "En procés" --priority Normal
 ./tasks list --status all --assignee all --json
@@ -42,7 +43,8 @@ xarxa al servidor i, si escau, a la VPN corporativa.
 ```
 
 `list` mostra l’ID, l’estat, la prioritat, el projecte, el títol i el venciment,
-ordenats per prioritat i actualització descendents. `--assignee` admet `me`,
+ordenats per prioritat i actualització descendents; afegeix `--description` per
+mostrar també la descripció de cada tasca. `--assignee` admet `me`,
 `all`, `none` o un ID d’usuari. `--status` admet `open`, `closed`, `all`, un nom
 o un ID. Els projectes se seleccionen per ID o identificador de Redmine, que
 apareix a `projects`.

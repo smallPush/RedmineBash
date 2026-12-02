@@ -130,6 +130,25 @@ class CommandTests(unittest.TestCase):
                 if "--json" in argv:
                     self.assertEqual(json.loads(output.getvalue()), {"total": 0, "issues": []})
 
+    def test_list_description_flag_for_default_and_list_commands(self):
+        self.client.pages.return_value = [{
+            "id": 42,
+            "subject": "Revisar còpies",
+            "status": {"id": 1, "name": "Nova"},
+            "priority": {"id": 2, "name": "Normal"},
+            "project": {"id": 10, "name": "Infra"},
+            "due_date": None,
+            "description": "Detall de la tasca",
+        }]
+        for argv in (["--description"], ["list", "--description"], ["--description", "list"], ["listar", "--descripcion"]):
+            with self.subTest(argv=argv), patch("redmine_tasks.cli.Config.load", return_value=self.client.config), patch("redmine_tasks.cli.RedmineClient", return_value=self.client), contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main(argv), 0)
+                self.assertIn("Detall de la tasca", output.getvalue())
+
+        with patch("redmine_tasks.cli.Config.load", return_value=self.client.config), patch("redmine_tasks.cli.RedmineClient", return_value=self.client), contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main(["list"]), 0)
+            self.assertNotIn("Detall de la tasca", output.getvalue())
+
     def test_error_exit_and_stderr(self):
         self.client.pages.side_effect = TaskError("Failure secret-token")
         with patch("redmine_tasks.cli.Config.load", return_value=self.client.config), patch("redmine_tasks.cli.RedmineClient", return_value=self.client), contextlib.redirect_stderr(io.StringIO()) as error:
