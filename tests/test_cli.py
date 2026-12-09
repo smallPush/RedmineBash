@@ -42,6 +42,21 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(params["project_id"], 1443)
         self.assertEqual(params["priority_id"], 2)
 
+    def test_calendar_fetches_open_tasks_and_filters_the_selected_month(self):
+        self.client.pages.return_value = [
+            {"id": 1, "due_date": "2026-12-03"},
+            {"id": 2, "due_date": "2027-01-03"},
+            {"id": 3, "due_date": None},
+        ]
+        result = self.invoke("calendar", "--month", "2026-12")
+        self.client.pages.assert_called_once_with(
+            "/issues.json", "issues", status_id="open", assigned_to_id="me",
+            sort="due_date:asc,priority:desc",
+        )
+        self.assertEqual(result["month"], "2026-12")
+        self.assertEqual(result["total"], 1)
+        self.assertEqual([issue["id"] for issue in result["issues"]], [1])
+
     def test_all_assignees_includes_unassigned(self):
         self.invoke("list", "--assignee", "all", "--status", "all")
         params = self.client.pages.call_args.kwargs
@@ -118,6 +133,7 @@ class CommandTests(unittest.TestCase):
     def test_invalid_cli_arguments(self):
         for command in [("show", "0"), ("edit", "1", "--progress", "101"),
                         ("edit", "1", "--due-date", "2026-02-30"),
+                        ("calendar", "--month", "2026-13"),
                         ("edit", "1", "--field", "bad")]:
             with self.subTest(command=command), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
                 parser().parse_args(command)
@@ -156,7 +172,7 @@ class CommandTests(unittest.TestCase):
             self.assertNotIn("secret-token", error.getvalue())
 
     def test_help_is_catalan_for_root_and_subcommands(self):
-        for command in ([], ["list"], ["show"], ["projects"], ["catalogs"],
+        for command in ([], ["list"], ["calendar"], ["show"], ["projects"], ["catalogs"],
                         ["check"], ["create"], ["edit"], ["comment"], ["status"], ["review"]):
             with self.subTest(command=command), contextlib.redirect_stdout(io.StringIO()) as output:
                 with self.assertRaises(SystemExit) as caught:

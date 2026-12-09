@@ -123,6 +123,46 @@ class UiTests(unittest.TestCase):
         self.assertIn("#43", text)
         self.assertIn("  (buida)", text)
 
+    def test_display_list_groups_tasks_by_project(self):
+        out = io.StringIO()
+        issues = [
+            {"id": 42, "subject": "Revisar còpies", "status": {"name": "Nova"},
+             "priority": {"name": "Normal"}, "project": {"name": "Zeta"}, "due_date": None},
+            {"id": 43, "subject": "Actualitzar manual", "status": {"name": "En procés"},
+             "priority": {"name": "Alta"}, "project": {"name": "Alfa"}, "due_date": "2026-12-01"},
+            {"id": 44, "subject": "Validar còpies", "status": {"name": "Nova"},
+             "priority": {"name": "Normal"}, "project": {"name": "Zeta"}, "due_date": None},
+        ]
+        with patch("sys.stdout", out), patch.dict(os.environ, {}, clear=True):
+            display({"total": len(issues), "issues": issues}, "list")
+        text = out.getvalue()
+        self.assertLess(text.index("Alfa · 1"), text.index("Zeta · 2"))
+        self.assertIn("Actualitzar manual", text)
+        self.assertIn("Revisar còpies", text)
+        self.assertNotIn("Projecte  Venciment", text)
+
+    def test_display_month_calendar_and_due_task_details(self):
+        out = io.StringIO()
+        with patch("sys.stdout", out), patch.dict(os.environ, {}, clear=True):
+            display({
+                "month": "2024-02",
+                "total": 1,
+                "issues": [{
+                    "id": 29,
+                    "subject": "Revisar lliurament",
+                    "due_date": "2024-02-29",
+                    "status": {"name": "En procés"},
+                    "priority": {"name": "Normal"},
+                    "project": {"name": "Infra"},
+                }],
+            }, "calendar")
+        text = out.getvalue()
+        self.assertIn("Febrer 2024 · 1 tasca", text)
+        self.assertIn("29", text)
+        self.assertIn("#29", text)
+        self.assertIn("Revisar lliurament", text)
+        self.assertIn("Infra", text)
+
 
 if __name__ == "__main__":
     unittest.main()

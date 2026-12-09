@@ -37,14 +37,19 @@ xarxa al servidor i, si escau, a la VPN corporativa.
 ./tasks list --status all --assignee all --json
 ./tasks list --status closed --assignee me
 ./tasks list --assignee none
+./tasks calendar
+./tasks calendar --month 2026-12
 ./tasks show 107162
 ./tasks projects
 ./tasks catalogs --project 1443
 ```
 
-`list` mostra l’ID, l’estat, la prioritat, el projecte, el títol i el venciment,
-ordenats per prioritat i actualització descendents; afegeix `--description` per
-mostrar també la descripció de cada tasca. `--assignee` admet `me`,
+`list` mostra l’ID, l’estat, la prioritat, el títol i el venciment, agrupats per
+projecte i ordenats per prioritat i actualització descendents; afegeix
+`--description` per mostrar també la descripció de cada tasca. `calendar` mostra
+en una graella mensual les tasques obertes assignades a l’usuari actual amb
+venciment aquell mes, i n’enumera el detall per data. Si no s’indica `--month`,
+fa servir el mes actual. `--assignee` admet `me`,
 `all`, `none` o un ID d’usuari. `--status` admet `open`, `closed`, `all`, un nom
 o un ID. Els projectes se seleccionen per ID o identificador de Redmine, que
 apareix a `projects`.

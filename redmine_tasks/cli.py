@@ -1,6 +1,7 @@
 """Command-line interface for Redmine task management."""
 
 import argparse
+import calendar as calendar_module
 from datetime import date
 import json
 import re
@@ -9,7 +10,7 @@ import unicodedata
 
 from .client import RedmineClient
 from .config import Config, TaskError
-from .ui import Style, progress_bar, render_table
+from .ui import Style, pad_cell, progress_bar, render_table, terminal_width, truncate
 
 
 class HelpFormatter(argparse.HelpFormatter):
@@ -83,6 +84,16 @@ def due_date(value):
     raise argparse.ArgumentTypeError("Fes servir una data AAAA-MM-DD.")
 
 
+def year_month(value):
+    try:
+        parsed = date.fromisoformat(f"{value}-01")
+        if parsed.strftime("%Y-%m") == value:
+            return value
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("Fes servir un mes AAAA-MM.")
+
+
 def custom_field(value):
     key, separator, content = value.partition("=")
     if not separator or not key.isdecimal() or int(key) <= 0:
@@ -131,6 +142,10 @@ def parser():
     listing.add_argument("--assignee", "--asignado", default="me", help="me, all, none o ID d’usuari")
     listing.add_argument("--description", "--descripcion", action="store_true", default=argparse.SUPPRESS,
                          help="Mostra la descripció de cada tasca")
+    calendar = command("calendar", "Mostra el calendari mensual de venciments")
+    calendar.add_argument("--month", type=year_month, default=date.today().strftime("%Y-%m"),
+                          metavar="AAAA-MM", help="Mes que es mostrarà (per defecte: el mes actual)")
+    calendar.add_argument("--project", "--proyecto", help="ID o identificador del projecte")
     detail = command("show", "Mostra els detalls, els comentaris i els estats permesos")
     detail.add_argument("id", type=positive, help="ID de la tasca")
     command("projects", "Llista els projectes accessibles")
@@ -276,6 +291,25 @@ def run(args, client):
             params["priority_id"] = resolve(args.priority, client.priorities(), "Prioritat")
         issues = client.pages("/issues.json", "issues", **params)
         return {"total": len(issues), "issues": issues}
+    if args.command == "calendar":
+        params = {
+            "status_id": "open",
+            "assigned_to_id": "me",
+            "sort": "due_date:asc,priority:desc",
+        }
+        if args.project:
+            params["project_id"] = client.project(args.project)["id"]
+        issues = client.pages("/issues.json", "issues", **params)
+        year, month = (int(value) for value in args.month.split("-"))
+        month_issues = []
+        for issue in issues:
+            try:
+                due = date.fromisoformat(str(issue.get("due_date") or ""))
+            except ValueError:
+                continue
+            if due.year == year and due.month == month:
+                month_issues.append(issue)
+        return {"month": args.month, "total": len(month_issues), "issues": month_issues}
 
     method = "PUT"
     path = f"/issues/{args.id}.json" if args.command != "create" else "/issues.json"
@@ -314,6 +348,21 @@ def named(value):
     return value.get("name", "—") if isinstance(value, dict) else value or "—"
 
 
+def _styled_due(value, style):
+    due = safe_text(value or "")
+    if not due:
+        return style.dim("sense data")
+    try:
+        parsed = date.fromisoformat(due)
+    except ValueError:
+        return due
+    if parsed < date.today():
+        return style.red(due)
+    if parsed == date.today():
+        return style.yellow(due)
+    return due
+
+
 def _display_list(data, style, show_description=False):
     total = data["total"]
     count_label = f"{total} {'tasca' if total == 1 else 'tasques'}"
@@ -321,41 +370,103 @@ def _display_list(data, style, show_description=False):
     if not data["issues"]:
         print(style.dim("No s’han trobat tasques."))
         return
-    if show_description:
-        for index, issue in enumerate(data["issues"]):
-            if index:
-                print()
-            due = safe_text(issue.get("due_date") or "") or style.dim("sense data")
-            meta = "  ".join([
+    groups = {}
+    for issue in data["issues"]:
+        project = safe_text(named(issue.get("project")))
+        groups.setdefault(project if project != "—" else "Sense projecte", []).append(issue)
+    for project in sorted(groups, key=normalize):
+        issues = groups[project]
+        print()
+        print(style.cyan(style.bold(f"▸ {project} · {len(issues)}")))
+        if show_description:
+            for issue in issues:
+                meta = "  ".join([
+                    style.bold(f"#{issue['id']}"),
+                    style.status(safe_text(named(issue.get("status")))),
+                    style.priority(safe_text(named(issue.get("priority")))),
+                    _styled_due(issue.get("due_date"), style),
+                    style.bold(safe_text(issue["subject"])),
+                ])
+                print(meta)
+                description = safe_text(issue.get("description") or "")
+                if description.strip():
+                    for line in description.splitlines():
+                        print(f"  {line}")
+                else:
+                    print(f"  {style.dim('(buida)')}")
+            continue
+        rows = []
+        for issue in issues:
+            rows.append([
                 style.bold(f"#{issue['id']}"),
                 style.status(safe_text(named(issue.get("status")))),
                 style.priority(safe_text(named(issue.get("priority")))),
-                safe_text(named(issue.get("project"))),
-                due,
-                style.bold(safe_text(issue["subject"])),
+                _styled_due(issue.get("due_date"), style),
+                safe_text(issue["subject"]),
             ])
-            print(meta)
-            description = safe_text(issue.get("description") or "")
-            if description.strip():
-                for line in description.splitlines():
-                    print(f"  {line}")
-            else:
-                print(f"  {style.dim('(buida)')}")
-        return
-    rows = []
+        headers = ["ID", "Estat", "Prioritat", "Venciment", "Títol"]
+        for line in render_table(headers, rows, style=style, flex_col=4):
+            print(line)
+
+
+def _display_calendar(data, style):
+    year, month = (int(value) for value in data["month"].split("-"))
+    month_names = [
+        "gener", "febrer", "març", "abril", "maig", "juny",
+        "juliol", "agost", "setembre", "octubre", "novembre", "desembre",
+    ]
+    task_label = "tasca" if data["total"] == 1 else "tasques"
+    print(style.heading(f"{month_names[month - 1].capitalize()} {year} · {data['total']} {task_label}"))
+
+    by_day = {}
     for issue in data["issues"]:
-        due = safe_text(issue.get("due_date") or "")
-        rows.append([
-            style.bold(f"#{issue['id']}"),
-            style.status(safe_text(named(issue.get("status")))),
-            style.priority(safe_text(named(issue.get("priority")))),
-            safe_text(named(issue.get("project"))),
-            due if due else style.dim("sense data"),
-            safe_text(issue["subject"]),
-        ])
-    headers = ["ID", "Estat", "Prioritat", "Projecte", "Venciment", "Títol"]
-    for line in render_table(headers, rows, style=style, flex_col=5):
-        print(line)
+        due = str(issue.get("due_date") or "")
+        try:
+            due_day = date.fromisoformat(due)
+        except ValueError:
+            continue
+        by_day.setdefault(due_day.day, []).append(issue)
+
+    width = max(8, min(20, (terminal_width() - 12) // 7))
+    weekdays = ["Dl", "Dt", "Dc", "Dj", "Dv", "Ds", "Dg"]
+    print("  ".join(style.bold(pad_cell(day, width)) for day in weekdays))
+    for week in calendar_module.Calendar(firstweekday=0).monthdayscalendar(year, month):
+        cells = []
+        for day in week:
+            if not day:
+                cells.append([""])
+                continue
+            issues = by_day.get(day, [])
+            label = f"{day:02d}" + (f" · {len(issues)}" if issues else "")
+            lines = [style.cyan(style.bold(label)) if issues else style.dim(label)]
+            for issue in issues:
+                text = truncate(f"#{issue['id']} {safe_text(issue.get('subject', ''))}", width)
+                try:
+                    overdue = date.fromisoformat(str(issue.get("due_date"))) < date.today()
+                except ValueError:
+                    overdue = False
+                lines.append(style.red(text) if overdue else text)
+            cells.append(lines)
+        for row in range(max(len(cell) for cell in cells)):
+            print("  ".join(
+                pad_cell(cell[row] if row < len(cell) else "", width)
+                for cell in cells
+            ))
+
+    if by_day:
+        print()
+        print(style.heading("Detall per data"))
+        for day in sorted(by_day):
+            issues = by_day[day]
+            task_label = "tasca" if len(issues) == 1 else "tasques"
+            print(style.cyan(f"{day:02d}-{month:02d}-{year} · {len(issues)} {task_label}"))
+            for issue in issues:
+                project = safe_text(named(issue.get("project")))
+                status = style.status(safe_text(named(issue.get("status"))))
+                priority = style.priority(safe_text(named(issue.get("priority"))))
+                issue_id = style.bold(f"#{issue['id']}")
+                print(f"  {issue_id} {status} {priority} "
+                      f"{project} — {safe_text(issue.get('subject', ''))}")
 
 
 def _display_show(issue, style):
@@ -413,6 +524,8 @@ def display(data, command, show_description=False):
     style = Style(sys.stdout)
     if command == "list":
         _display_list(data, style, show_description=show_description)
+    elif command == "calendar":
+        _display_calendar(data, style)
     elif command == "projects":
         projects = data["projects"]
         print(style.heading(f"{len(projects)} {'projecte' if len(projects) == 1 else 'projectes'}"))
