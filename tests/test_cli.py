@@ -165,6 +165,24 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(main(["list"]), 0)
             self.assertNotIn("Detall de la tasca", output.getvalue())
 
+    def test_list_includes_direct_issue_urls(self):
+        self.client.config = Config("https://example.test/redmine", "secret-token")
+        self.client.pages.return_value = [
+            {"id": 42, "subject": "Revisar còpies"},
+            {"id": 43, "subject": "Actualitzar manual"},
+        ]
+        expected_urls = ["https://example.test/redmine/issues/42", "https://example.test/redmine/issues/43"]
+        with patch("redmine_tasks.cli.Config.load", return_value=self.client.config), patch("redmine_tasks.cli.RedmineClient", return_value=self.client):
+            for argv in ([], ["list"], ["list", "--description"], ["list", "--json"]):
+                with self.subTest(argv=argv), contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(main(argv), 0)
+                    if "--json" in argv:
+                        issues = json.loads(output.getvalue())["issues"]
+                        self.assertEqual([issue["url"] for issue in issues], expected_urls)
+                    else:
+                        for url in expected_urls:
+                            self.assertIn(url, output.getvalue())
+
     def test_error_exit_and_stderr(self):
         self.client.pages.side_effect = TaskError("Failure secret-token")
         with patch("redmine_tasks.cli.Config.load", return_value=self.client.config), patch("redmine_tasks.cli.RedmineClient", return_value=self.client), contextlib.redirect_stderr(io.StringIO()) as error:

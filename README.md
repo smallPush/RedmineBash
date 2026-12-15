@@ -44,9 +44,11 @@ xarxa al servidor i, si escau, a la VPN corporativa.
 ./tasks catalogs --project 1443
 ```
 
-`list` mostra l’ID, l’estat, la prioritat, el títol i el venciment, agrupats per
-projecte i ordenats per prioritat i actualització descendents; afegeix
-`--description` per mostrar també la descripció de cada tasca. `calendar` mostra
+`list` mostra l’ID, l’estat, la prioritat, el títol, el venciment i l’enllaç directe
+a cada tasca de Redmine. Les tasques s’agrupen per projecte i s’ordenen per
+prioritat i actualització descendents. La sortida `--json` inclou l’enllaç al
+camp `url` de cada tasca. Afegeix `--description` per mostrar també la descripció
+de cada tasca. `calendar` mostra
 en una graella mensual les tasques obertes assignades a l’usuari actual amb
 venciment aquell mes, i n’enumera el detall per data. Si no s’indica `--month`,
 fa servir el mes actual. `--assignee` admet `me`,

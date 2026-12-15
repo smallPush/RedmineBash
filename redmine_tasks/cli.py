@@ -233,6 +233,10 @@ def issue_fields(args, client):
     return fields
 
 
+def issue_url(base_url, issue_id):
+    return f"{base_url}/issues/{issue_id}"
+
+
 def run(args, client):
     review_result = None
     if args.command == "review":
@@ -290,7 +294,9 @@ def run(args, client):
         if args.priority:
             params["priority_id"] = resolve(args.priority, client.priorities(), "Prioritat")
         issues = client.pages("/issues.json", "issues", **params)
-        return {"total": len(issues), "issues": issues}
+        return {"total": len(issues), "issues": [
+            {**issue, "url": issue_url(client.config.url, issue["id"])} for issue in issues
+        ]}
     if args.command == "calendar":
         params = {
             "status_id": "open",
@@ -336,7 +342,7 @@ def run(args, client):
     response = client.request(method, path, body=body)
     issue_id = response["issue"]["id"] if args.command == "create" else args.id
     return {"result": "created" if args.command == "create" else "updated",
-            "id": issue_id, "url": f"{client.config.url}/issues/{issue_id}"}
+            "id": issue_id, "url": issue_url(client.config.url, issue_id)}
 
 
 def safe_text(value):
@@ -388,6 +394,8 @@ def _display_list(data, style, show_description=False):
                     style.bold(safe_text(issue["subject"])),
                 ])
                 print(meta)
+                if issue.get("url"):
+                    print(f"  {safe_text(issue['url'])}")
                 description = safe_text(issue.get("description") or "")
                 if description.strip():
                     for line in description.splitlines():
@@ -403,8 +411,9 @@ def _display_list(data, style, show_description=False):
                 style.priority(safe_text(named(issue.get("priority")))),
                 _styled_due(issue.get("due_date"), style),
                 safe_text(issue["subject"]),
+                safe_text(issue.get("url", "")),
             ])
-        headers = ["ID", "Estat", "Prioritat", "Venciment", "Títol"]
+        headers = ["ID", "Estat", "Prioritat", "Venciment", "Títol", "Enllaç"]
         for line in render_table(headers, rows, style=style, flex_col=4):
             print(line)
 
