@@ -33,10 +33,13 @@ xarxa al servidor i, si escau, a la VPN corporativa.
 ./tasks                            # Les meves tasques obertes, totes les pàgines
 ./tasks --description              # Incloent-hi la descripció de cada tasca
 ./tasks list --project 1443
+./tasks list --search "cues"
 ./tasks list --status "En procés" --priority Normal
 ./tasks list --status all --assignee all --json
 ./tasks list --status closed --assignee me
 ./tasks list --assignee none
+./tasks project 1443
+./tasks project 1443 "cues"
 ./tasks calendar
 ./tasks calendar --month 2026-12
 ./tasks show 107162
@@ -54,7 +57,11 @@ venciment aquell mes, i n’enumera el detall per data. Si no s’indica `--mont
 fa servir el mes actual. `--assignee` admet `me`,
 `all`, `none` o un ID d’usuari. `--status` admet `open`, `closed`, `all`, un nom
 o un ID. Els projectes se seleccionen per ID o identificador de Redmine, que
-apareix a `projects`.
+apareix a `projects`. `projects` agrupa els projectes per projecte pare
+(jerarquia). `project <ID|identificador> [TEXT...]` cerca les tasques obertes
+d’un projecte per a tots els assignats per defecte i mostra les columnes
+`Assignat` i `Creada`. Tant el text de `project` com `--search` a `list` filtren per
+títol, descripció o ID sense distingir majúscules ni accents.
 
 `show` inclou la descripció, els camps personalitzats, l’historial, els
 comentaris i els estats permesos. `catalogs` consulta les opcions reals:

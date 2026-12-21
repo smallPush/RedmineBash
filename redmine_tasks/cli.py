@@ -142,6 +142,17 @@ def parser():
     listing.add_argument("--assignee", "--asignado", default="me", help="me, all, none o ID d’usuari")
     listing.add_argument("--description", "--descripcion", action="store_true", default=argparse.SUPPRESS,
                          help="Mostra la descripció de cada tasca")
+    listing.add_argument("--search", help="Filtra per text al títol, la descripció o l’ID")
+    project_cmd = command("project", "Cerca les tasques obertes d’un projecte")
+    project_cmd.add_argument("project", help="ID o identificador del projecte")
+    project_cmd.add_argument("query", nargs="*", metavar="TEXT",
+                             help="Text opcional per filtrar per títol, descripció o ID")
+    project_cmd.add_argument("--status", "--estado", default="open", help="open, all, closed, nom o ID")
+    project_cmd.add_argument("--priority", "--prioridad", help="Nom o ID de la prioritat")
+    project_cmd.add_argument("--assignee", "--asignado", default="all",
+                             help="all, me, none o ID d’usuari (per defecte: all)")
+    project_cmd.add_argument("--description", "--descripcion", action="store_true", default=argparse.SUPPRESS,
+                             help="Mostra la descripció de cada tasca")
     calendar = command("calendar", "Mostra el calendari mensual de venciments")
     calendar.add_argument("--month", type=year_month, default=date.today().strftime("%Y-%m"),
                           metavar="AAAA-MM", help="Mes que es mostrarà (per defecte: el mes actual)")
@@ -237,6 +248,23 @@ def issue_url(base_url, issue_id):
     return f"{base_url}/issues/{issue_id}"
 
 
+def _filter_issues(issues, query):
+    if not query:
+        return issues
+    text = " ".join(query) if isinstance(query, (list, tuple)) else str(query)
+    terms = [normalize(term) for term in text.split() if term.strip()]
+    if not terms:
+        return issues
+    filtered = []
+    for issue in issues:
+        haystack = normalize(
+            f"#{issue.get('id') or ''} {issue.get('subject') or ''} {issue.get('description') or ''}"
+        )
+        if all(term in haystack for term in terms):
+            filtered.append(issue)
+    return filtered
+
+
 def run(args, client):
     review_result = None
     if args.command == "review":
@@ -279,7 +307,7 @@ def run(args, client):
         return result
     if args.command == "show":
         return {"issue": client.issue(args.id)}
-    if args.command == "list":
+    if args.command in {"list", "project"}:
         states = {"open": "open", "all": "*", "closed": "closed",
                   "abiertos": "open", "todos": "*", "cerrados": "closed"}
         status = states.get(args.status)
@@ -289,14 +317,29 @@ def run(args, client):
         if assigned is None and args.assignee not in {"all", "todos"}:
             assigned = assignee(args.assignee, client)
         params = {"status_id": status, "assigned_to_id": assigned, "sort": "priority:desc,updated_on:desc"}
+        project = None
         if args.project:
-            params["project_id"] = client.project(args.project)["id"]
+            project = client.project(args.project)
+            params["project_id"] = project["id"]
         if args.priority:
             params["priority_id"] = resolve(args.priority, client.priorities(), "Prioritat")
         issues = client.pages("/issues.json", "issues", **params)
-        return {"total": len(issues), "issues": [
+        query = args.query if args.command == "project" else args.search
+        issues = _filter_issues(issues, query)
+        enriched = [
             {**issue, "url": issue_url(client.config.url, issue["id"])} for issue in issues
-        ]}
+        ]
+        if args.command == "project":
+            return {
+                "project": {
+                    "id": project["id"],
+                    "identifier": project.get("identifier"),
+                    "name": project.get("name"),
+                },
+                "total": len(enriched),
+                "issues": enriched,
+            }
+        return {"total": len(enriched), "issues": enriched}
     if args.command == "calendar":
         params = {
             "status_id": "open",
@@ -369,10 +412,25 @@ def _styled_due(value, style):
     return due
 
 
-def _display_list(data, style, show_description=False):
+def _created_date(value, style):
+    raw = safe_text(value or "").strip()
+    if not raw:
+        return style.dim("—")
+    day = raw[:10]
+    try:
+        date.fromisoformat(day)
+        return day
+    except ValueError:
+        return raw
+
+
+def _display_list(data, style, show_description=False, show_assignee=False, show_created=False):
     total = data["total"]
     count_label = f"{total} {'tasca' if total == 1 else 'tasques'}"
-    print(style.heading(count_label))
+    if data.get("project"):
+        print(style.heading(f"{safe_text(named(data['project']))} · {count_label}"))
+    else:
+        print(style.heading(count_label))
     if not data["issues"]:
         print(style.dim("No s’han trobat tasques."))
         return
@@ -386,14 +444,20 @@ def _display_list(data, style, show_description=False):
         print(style.cyan(style.bold(f"▸ {project} · {len(issues)}")))
         if show_description:
             for issue in issues:
-                meta = "  ".join([
+                meta_parts = [
                     style.bold(f"#{issue['id']}"),
                     style.status(safe_text(named(issue.get("status")))),
                     style.priority(safe_text(named(issue.get("priority")))),
+                ]
+                if show_assignee:
+                    meta_parts.append(safe_text(named(issue.get("assigned_to"))))
+                if show_created:
+                    meta_parts.append(_created_date(issue.get("created_on"), style))
+                meta_parts.extend([
                     _styled_due(issue.get("due_date"), style),
                     style.bold(safe_text(issue["subject"])),
                 ])
-                print(meta)
+                print("  ".join(meta_parts))
                 if issue.get("url"):
                     print(f"  {safe_text(issue['url'])}")
                 description = safe_text(issue.get("description") or "")
@@ -405,16 +469,28 @@ def _display_list(data, style, show_description=False):
             continue
         rows = []
         for issue in issues:
-            rows.append([
+            row = [
                 style.bold(f"#{issue['id']}"),
                 style.status(safe_text(named(issue.get("status")))),
                 style.priority(safe_text(named(issue.get("priority")))),
+            ]
+            if show_assignee:
+                row.append(safe_text(named(issue.get("assigned_to"))))
+            if show_created:
+                row.append(_created_date(issue.get("created_on"), style))
+            row.extend([
                 _styled_due(issue.get("due_date"), style),
                 safe_text(issue["subject"]),
                 safe_text(issue.get("url", "")),
             ])
-        headers = ["ID", "Estat", "Prioritat", "Venciment", "Títol", "Enllaç"]
-        for line in render_table(headers, rows, style=style, flex_col=4):
+            rows.append(row)
+        headers = ["ID", "Estat", "Prioritat"]
+        if show_assignee:
+            headers.append("Assignat")
+        if show_created:
+            headers.append("Creada")
+        headers.extend(["Venciment", "Títol", "Enllaç"])
+        for line in render_table(headers, rows, style=style, flex_col=headers.index("Títol")):
             print(line)
 
 
@@ -529,22 +605,122 @@ def _display_show(issue, style):
                 print(safe_text(f"  {style.dim(detail.get('name', ''))}: {old_v} → {new_v}"))
 
 
-def display(data, command, show_description=False):
+def _display_projects(data, style):
+    projects = data["projects"]
+    print(style.heading(f"{len(projects)} {'projecte' if len(projects) == 1 else 'projectes'}"))
+    if not projects:
+        print(style.dim("No hi ha projectes disponibles."))
+        return
+
+    by_id = {project["id"]: project for project in projects}
+    raw_parent_of = {}
+    for project in projects:
+        parent = project.get("parent")
+        raw_parent_of[project["id"]] = (
+            parent["id"] if isinstance(parent, dict) and parent.get("id") is not None else None
+        )
+
+    parent_of = {}
+    for project in projects:
+        pid = project["id"]
+        parent_id = raw_parent_of[pid]
+        if parent_id == pid:
+            parent_id = None
+        elif parent_id is not None:
+            seen = {pid}
+            current = parent_id
+            while current in by_id:
+                if current in seen:
+                    parent_id = None
+                    break
+                seen.add(current)
+                current = raw_parent_of[current]
+        parent_of[pid] = parent_id
+
+    children_by_parent = {}
+    for project in projects:
+        parent_id = parent_of[project["id"]]
+        if parent_id is not None:
+            children_by_parent.setdefault(parent_id, []).append(project)
+    for children in children_by_parent.values():
+        children.sort(key=lambda project: (normalize(project.get("name", "")), project["id"]))
+
+    def _row(project, prefix=""):
+        return [
+            style.bold(str(project["id"])),
+            style.cyan(safe_text(project.get("identifier", ""))),
+            prefix + safe_text(project.get("name", "")),
+        ]
+
+    def _append_children(parent_id, indent, rows):
+        children = children_by_parent.get(parent_id, [])
+        for idx, child in enumerate(children):
+            is_last = idx == len(children) - 1
+            branch = "└─ " if is_last else "├─ "
+            rows.append(_row(child, prefix=indent + branch))
+            next_indent = indent + ("   " if is_last else "│  ")
+            _append_children(child["id"], next_indent, rows)
+
+    groups = []
+    standalone = []
+    for project in projects:
+        pid = project["id"]
+        if parent_of[pid] is None:
+            if pid in children_by_parent:
+                rows = [_row(project)]
+                _append_children(pid, "", rows)
+                groups.append((safe_text(project.get("name", "")), pid, rows))
+            else:
+                standalone.append(project)
+
+    for parent_id, children in children_by_parent.items():
+        if parent_id not in by_id:
+            first_parent = children[0].get("parent")
+            parent_name = (
+                first_parent.get("name")
+                if isinstance(first_parent, dict) and first_parent.get("name")
+                else f"Projecte #{parent_id}"
+            )
+            rows = []
+            for child in children:
+                rows.append(_row(child))
+                _append_children(child["id"], "", rows)
+            groups.append((safe_text(parent_name), parent_id, rows))
+
+    groups.sort(key=lambda group: (normalize(group[0]), group[1]))
+    standalone.sort(key=lambda project: (normalize(project.get("name", "")), project["id"]))
+
+    headers = ["ID", "Identificador", "Nom"]
+    if not groups:
+        rows = [_row(project) for project in standalone]
+        for line in render_table(headers, rows, style=style, flex_col=2):
+            print(line)
+        return
+
+    if standalone:
+        groups.append(("Altres projectes", 0, [_row(project) for project in standalone]))
+
+    for group_name, _, rows in groups:
+        print()
+        print(style.cyan(style.bold(f"▸ {group_name} · {len(rows)}")))
+        for line in render_table(headers, rows, style=style, flex_col=2):
+            print(line)
+
+
+def display(data, command, show_description=False, show_assignee=None, show_created=None):
     style = Style(sys.stdout)
     if command == "list":
-        _display_list(data, style, show_description=show_description)
+        _display_list(data, style, show_description=show_description,
+                      show_assignee=bool(show_assignee),
+                      show_created=bool(show_created))
+    elif command == "project":
+        _display_list(data, style, show_description=show_description,
+                      show_assignee=True if show_assignee is None else show_assignee,
+                      show_created=True if show_created is None else show_created)
     elif command == "calendar":
         _display_calendar(data, style)
     elif command == "projects":
-        projects = data["projects"]
-        print(style.heading(f"{len(projects)} {'projecte' if len(projects) == 1 else 'projectes'}"))
-        if not projects:
-            print(style.dim("No hi ha projectes disponibles."))
-            return
-        rows = [[style.bold(str(p["id"])), style.cyan(safe_text(p["identifier"])), safe_text(p["name"])]
-                for p in projects]
-        for line in render_table(["ID", "Identificador", "Nom"], rows, style=style, flex_col=2):
-            print(line)
+        _display_projects(data, style)
     elif command == "show":
         _display_show(data["issue"], style)
     elif command == "catalogs":
@@ -599,8 +775,11 @@ def main(argv=None):
         if getattr(args, "json", False):
             print(json.dumps(result, ensure_ascii=False, indent=2))
         else:
-            display(result, args.command,
-                    show_description=args.command == "list" and bool(getattr(args, "description", False)))
+            show_description = args.command in {"list", "project"} and bool(getattr(args, "description", False))
+            show_assignee = args.command == "project" or (
+                args.command == "list" and getattr(args, "assignee", "me") not in {"me", "yo"}
+            )
+            display(result, args.command, show_description=show_description, show_assignee=show_assignee)
         return 0
     except TaskError as exc:
         message = str(exc)

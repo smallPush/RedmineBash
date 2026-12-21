@@ -189,8 +189,50 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(main(["list"]), 1)
             self.assertNotIn("secret-token", error.getvalue())
 
+    def test_project_command_defaults_to_open_and_all_assignees_with_search(self):
+        self.client.project.return_value = {
+            "id": 1443, "identifier": "opendata-api", "name": "Dades Obertes",
+            "trackers": [{"id": 6, "name": "Tasca"}],
+            "issue_custom_fields": [{"id": 15, "name": "Entorn"}],
+        }
+        self.client.pages.return_value = [
+            {"id": 101, "subject": "Revisió de còpia diària", "description": "Validar cron"},
+            {"id": 102, "subject": "Actualitzar manual", "description": "Revisió pendent"},
+            {"id": 103, "subject": "Sense coincidència", "description": None},
+        ]
+        result = self.invoke("project", "1443")
+        self.client.project.assert_called_once_with("1443")
+        self.client.pages.assert_called_once_with(
+            "/issues.json", "issues", status_id="open", assigned_to_id=None,
+            sort="priority:desc,updated_on:desc", project_id=1443,
+        )
+        self.assertEqual(result["project"], {
+            "id": 1443, "identifier": "opendata-api", "name": "Dades Obertes",
+        })
+        self.assertEqual(result["total"], 3)
+        self.assertEqual(result["issues"][0]["url"], "https://example.test/issues/101")
+
+        self.client.pages.reset_mock()
+        filtered = self.invoke("project", "1443", "revisio", "copia")
+        self.assertEqual(filtered["total"], 1)
+        self.assertEqual([issue["id"] for issue in filtered["issues"]], [101])
+
+        by_id = self.invoke("project", "1443", "#102")
+        self.assertEqual([issue["id"] for issue in by_id["issues"]], [102])
+
+    def test_list_search_filter(self):
+        self.client.pages.return_value = [
+            {"id": 1, "subject": "Revisar còpies", "description": ""},
+            {"id": 2, "subject": "Preparar desplegament", "description": "Inclou còpies de seguretat"},
+            {"id": 3, "subject": "Documentar API", "description": None},
+        ]
+        result = self.invoke("list", "--search", "còpies")
+        self.assertEqual(set(result), {"total", "issues"})
+        self.assertEqual(result["total"], 2)
+        self.assertEqual([issue["id"] for issue in result["issues"]], [1, 2])
+
     def test_help_is_catalan_for_root_and_subcommands(self):
-        for command in ([], ["list"], ["calendar"], ["show"], ["projects"], ["catalogs"],
+        for command in ([], ["list"], ["project"], ["calendar"], ["show"], ["projects"], ["catalogs"],
                         ["check"], ["create"], ["edit"], ["comment"], ["status"], ["review"]):
             with self.subTest(command=command), contextlib.redirect_stdout(io.StringIO()) as output:
                 with self.assertRaises(SystemExit) as caught:

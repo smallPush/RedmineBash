@@ -163,6 +163,109 @@ class UiTests(unittest.TestCase):
         self.assertIn("Revisar lliurament", text)
         self.assertIn("Infra", text)
 
+    def test_display_projects_groups_by_parent_hierarchy(self):
+        projects = [
+            {"id": 30, "identifier": "solo", "name": "Solitari"},
+            {"id": 10, "identifier": "zeta", "name": "Zeta"},
+            {"id": 12, "identifier": "zeta-b", "name": "Beta", "parent": {"id": 10, "name": "Zeta"}},
+            {"id": 11, "identifier": "zeta-a", "name": "Alfa", "parent": {"id": 10, "name": "Zeta"}},
+            {"id": 13, "identifier": "zeta-a1", "name": "Subalfa", "parent": {"id": 11, "name": "Alfa"}},
+            {"id": 21, "identifier": "ext-b", "name": "Dos", "parent": {"id": 99, "name": "Extern"}},
+            {"id": 20, "identifier": "ext-a", "name": "Un", "parent": {"id": 99, "name": "Extern"}},
+            {"id": 22, "identifier": "ext-a1", "name": "Subun", "parent": {"id": 20, "name": "Un"}},
+        ]
+        out = io.StringIO()
+        with patch("sys.stdout", out), patch.dict(os.environ, {}, clear=True):
+            display({"projects": projects}, "projects")
+        text = out.getvalue()
+        self.assertIn("8 projectes", text)
+        self.assertLess(text.index("▸ Extern · 3"), text.index("▸ Zeta · 4"))
+        self.assertLess(text.index("▸ Zeta · 4"), text.index("▸ Altres projectes · 1"))
+        self.assertIn("├─ Alfa", text)
+        self.assertIn("│  └─ Subalfa", text)
+        self.assertIn("└─ Beta", text)
+        self.assertIn("└─ Subun", text)
+        self.assertLess(text.index("Dos"), text.index("Un"))
+        self.assertIn("Solitari", text)
+
+    def test_display_projects_flat_when_no_hierarchy_and_empty(self):
+        out = io.StringIO()
+        with patch("sys.stdout", out), patch.dict(os.environ, {}, clear=True):
+            display({"projects": [
+                {"id": 2, "identifier": "zeta", "name": "Zeta"},
+                {"id": 1, "identifier": "alfa", "name": "Alfa"},
+            ]}, "projects")
+        text = out.getvalue()
+        self.assertIn("2 projectes", text)
+        self.assertNotIn("Altres projectes", text)
+        self.assertLess(text.index("Alfa"), text.index("Zeta"))
+
+        empty = io.StringIO()
+        with patch("sys.stdout", empty), patch.dict(os.environ, {}, clear=True):
+            display({"projects": []}, "projects")
+        self.assertIn("0 projectes", empty.getvalue())
+        self.assertIn("No hi ha projectes disponibles.", empty.getvalue())
+
+    def test_display_projects_handles_parent_cycles(self):
+        projects = [
+            {"id": 1, "identifier": "a", "name": "Alpha", "parent": {"id": 2, "name": "Beta"}},
+            {"id": 2, "identifier": "b", "name": "Beta", "parent": {"id": 1, "name": "Alpha"}},
+        ]
+        out = io.StringIO()
+        with patch("sys.stdout", out), patch.dict(os.environ, {}, clear=True):
+            display({"projects": projects}, "projects")
+        text = out.getvalue()
+        self.assertIn("2 projectes", text)
+        self.assertIn("Alpha", text)
+        self.assertIn("Beta", text)
+
+    def test_display_project_shows_heading_and_assignee_column(self):
+        data = {
+            "project": {"id": 10, "identifier": "infra", "name": "Infra"},
+            "total": 2,
+            "issues": [
+                {
+                    "id": 42,
+                    "subject": "Revisar còpies",
+                    "status": {"name": "Nova"},
+                    "priority": {"name": "Normal"},
+                    "assigned_to": {"name": "Anna"},
+                    "created_on": "2026-11-15T09:30:00Z",
+                    "project": {"name": "Infra"},
+                    "due_date": None,
+                },
+                {
+                    "id": 43,
+                    "subject": "Actualitzar manual",
+                    "status": {"name": "En procés"},
+                    "priority": {"name": "Alta"},
+                    "project": {"name": "Infra"},
+                    "due_date": "2026-12-01",
+                },
+            ],
+        }
+        out = io.StringIO()
+        with patch("sys.stdout", out), patch.dict(os.environ, {}, clear=True):
+            display(data, "project")
+        text = out.getvalue()
+        self.assertIn("Infra · 2 tasques", text)
+        self.assertIn("Assignat", text)
+        self.assertIn("Creada", text)
+        self.assertIn("2026-11-15", text)
+        self.assertIn("Anna", text)
+        self.assertIn("—", text)
+
+        list_with_assignee = io.StringIO()
+        with patch("sys.stdout", list_with_assignee), patch.dict(os.environ, {}, clear=True):
+            display({"total": 2, "issues": data["issues"]}, "list", show_assignee=True)
+        self.assertIn("Assignat", list_with_assignee.getvalue())
+
+        list_default = io.StringIO()
+        with patch("sys.stdout", list_default), patch.dict(os.environ, {}, clear=True):
+            display({"total": 2, "issues": data["issues"]}, "list")
+        self.assertNotIn("Assignat", list_default.getvalue())
+        self.assertNotIn("Creada", list_default.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
